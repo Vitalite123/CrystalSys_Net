@@ -1,0 +1,25 @@
+# XRD指标化项目依赖
+
+# 核心机器学习库
+torch>=2.0.0
+torchvision>=0.15.0
+
+# 数据处理
+numpy>=1.24.0
+pandas>=2.0.0
+
+# 可视化（用于训练曲线绘制）
+matplotlib>=3.7.0
+
+# 科学计算（用于XRD模拟）
+scipy>=1.10.0
+xrayutilities>=1.7.0
+pymatgen>=2023.1.0
+
+# 其他工具
+python-dateutil>=2.8.0
+pytz>=2023.0
+
+# 开发工具（可选）
+pytest>=7.0.0
+flake8>=6.0.0

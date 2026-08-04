@@ -1,0 +1,1123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>XRD Indexing Inference</title>
+    <script src="{{ url_for('static', filename='plotly.min.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔬 XRD Indexing Inference</h1>
+            <p>End-to-end XRD indexing inference workflow</p>
+        </div>
+
+        <div class="step-indicator">
+            <div class="step" id="step1"><span class="number">1</span><span class="label">Data Loading</span></div>
+            <div class="step" id="step2"><span class="number">2</span><span class="label">Peak Finding</span></div>
+            <div class="step" id="step3"><span class="number">3</span><span class="label">Model Inference</span></div>
+            <div class="step" id="step4"><span class="number">4</span><span class="label">Theoretical Peaks</span></div>
+            <div class="step" id="step5"><span class="number">5</span><span class="label">HKL Assignment</span></div>
+            <div class="step" id="step6"><span class="number">6</span><span class="label">Refinement</span></div>
+        </div>
+
+        <div class="upload-section">
+            <div class="drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+                <div class="drop-zone-icon">📁</div>
+                <h3 id="dropZoneTitle">Drop files here or click to select</h3>
+                <p id="dropZoneDesc">Supported formats: .xyd, .xy, .txt, .csv</p>
+            </div>
+            <input type="file" id="fileInput" accept=".xyd,.xy,.txt,.csv" style="display: none;" onchange="handleFileSelect(event)">
+            
+            <div class="file-info" id="fileInfo">
+                <span id="fileName"></span> (<span id="fileSize"></span>)
+            </div>
+
+            <button class="btn" id="uploadBtn" onclick="uploadFile()" disabled>Start Inference</button>
+            <button class="btn btn-secondary" id="clearBtn" onclick="clearFile()" style="display: none;">Clear File</button>
+
+            <div class="progress-container" id="progressContainer">
+                <div class="progress-bar">
+                    <div class="progress-bar-fill" id="progressBar"></div>
+                </div>
+                <div class="progress-text" id="progressText">Processing...</div>
+            </div>
+        </div>
+
+        <div class="tabs" id="resultTabs" style="display: none;">
+            <button class="tab-btn tab-btn-primary active" id="tabBtn-spectrum" onclick="switchTab('spectrum')">Spectrum</button>
+            <button class="tab-btn" id="tabBtn-topn" onclick="switchTab('topn')">Top-N EG</button>
+            <button class="tab-btn" id="tabBtn-hkl" onclick="switchTab('hkl')">HKL Assignment</button>
+            <button class="tab-btn" id="tabBtn-refinement" onclick="switchTab('refinement')">Refinement</button>
+            <button class="tab-btn" id="tabBtn-pawley" onclick="switchTab('pawley')">Pawley Refinement</button>
+            <button class="tab-btn" id="tabBtn-download" onclick="switchTab('download')">Download</button>
+        </div>
+
+        <div class="tab-content active" id="tab-spectrum">
+            <div class="grid">
+                <div class="stat-box">
+                    <div class="stat-value" id="statDataPoints">-</div>
+                    <div class="stat-label">Data Points</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value" id="statPeaks">-</div>
+                    <div class="stat-label">Peaks Found</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value" id="statTopN">-</div>
+                    <div class="stat-label">EG Candidates</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value" id="statBestGOF">-</div>
+                    <div class="stat-label">Best GOF</div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Raw XRD Spectrum</span>
+                </div>
+                <div class="chart-container" id="chartRaw"></div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Peak Finding Results</span>
+                </div>
+                <div class="chart-container" id="chartPeaks"></div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Experimental Peak Table</span>
+                </div>
+                <div class="table-container">
+                    <table class="data-table" id="peaksTable">
+                        <thead>
+                            <tr><th>No.</th><th>2θ (°)</th><th>d (Å)</th><th>I (%)</th><th>FWHM (°)</th></tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-content" id="tab-topn">
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Top-N EG Probability Distribution</span>
+                </div>
+                <div class="chart-container" id="chartTopN"></div>
+            </div>
+
+            <div id="topnCards"></div>
+        </div>
+
+        <div class="tab-content" id="tab-hkl">
+            <div class="select-group">
+                <label>Select EG Candidate:</label>
+                <select id="hklEgSelect" onchange="updateHklDisplay()">
+                    <option value="">Run inference first</option>
+                </select>
+            </div>
+
+            <div class="select-group">
+                <label>Select Space Group:</label>
+                <select id="hklSgSelect" onchange="updateHklDisplay()">
+                    <option value="">Select EG first</option>
+                </select>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">HKL Assignment Results</span>
+                </div>
+                <div class="chart-container" id="chartHkl"></div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">HKL Assignment Table</span>
+                    <span class="card-badge badge-primary" id="hklAssignmentBadge">0/0</span>
+                </div>
+                <div class="table-container">
+                    <table class="data-table hkl-table" id="hklTable">
+                        <thead>
+                            <tr><th>No.</th><th>2θ_exp (°)</th><th>2θ_theo (°)</th><th>Δ2θ (°)</th><th>hkl</th><th>Match</th></tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-content" id="tab-refinement">
+            <div class="select-group">
+                <label>Select Candidate:</label>
+                <select id="refinementSelect" onchange="updateRefinementDisplay()">
+                    <option value="">Run inference first</option>
+                </select>
+            </div>
+
+            <div id="refinementResult"></div>
+        </div>
+
+        <div class="tab-content" id="tab-pawley">
+            <div class="select-group">
+                <label>Select Candidate:</label>
+                <select id="pawleySelect" onchange="updatePawleyDisplay()">
+                    <option value="">Run inference first</option>
+                </select>
+                <button class="btn btn-primary" id="btnRunPawley" onclick="runPawleyRefinement()" style="margin-left: 10px;">
+                    Run Pawley Refinement
+                </button>
+                <div id="pawleyStatus"></div>
+            </div>
+
+            <div class="grid">
+                <div class="stat-box">
+                    <div class="stat-value" id="statPawleyRwp">-</div>
+                    <div class="stat-label">Rwp</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value" id="statPawleyGoff">-</div>
+                    <div class="stat-label">GoF</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value" id="statPawleyChi2">-</div>
+                    <div class="stat-label">χ²</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value" id="statPawleyPeaks">-</div>
+                    <div class="stat-label">N Peaks</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value" id="statPawleyZeroShift">-</div>
+                    <div class="stat-label">Zero Shift</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value" id="statPawleyConverged">-</div>
+                    <div class="stat-label">Converged</div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Pawley Refinement - Experimental vs Fitted</span>
+                </div>
+                <div class="chart-container" id="chartPawleyFit"></div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Pawley Refinement - Residuals</span>
+                </div>
+                <div class="chart-container" id="chartPawleyResidual"></div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Pawley Refinement Parameters</span>
+                </div>
+                <div class="table-container">
+                    <table class="data-table" id="pawleyParamsTable">
+                        <thead>
+                            <tr><th>Parameter</th><th>Initial</th><th>Refined</th></tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Pawley Peak Intensities</span>
+                </div>
+                <div class="chart-container" id="chartPawleyIntensities"></div>
+            </div>
+        </div>
+
+        <div class="tab-content" id="tab-download">
+            <div class="download-section">
+                <h3 style="margin-bottom: 20px; color: #333;">Download Result Files</h3>
+                <div class="download-grid" id="downloadGrid"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let taskId = null;
+        let currentResult = null;
+        let file = null;
+
+        function handleFileSelect(event) {
+            file = event.target.files[0];
+            if (file) {
+                const dropZone = document.getElementById('dropZone');
+                dropZone.classList.add('has-file');
+                document.getElementById('dropZoneTitle').textContent = file.name;
+                document.getElementById('dropZoneDesc').textContent = 'Click to start inference';
+                document.getElementById('fileName').textContent = file.name;
+                document.getElementById('fileSize').textContent = formatFileSize(file.size);
+                document.getElementById('fileInfo').classList.add('show');
+                document.getElementById('uploadBtn').disabled = false;
+                document.getElementById('clearBtn').style.display = 'inline-block';
+            }
+        }
+
+        function clearFile() {
+            file = null;
+            document.getElementById('fileInput').value = '';
+            const dropZone = document.getElementById('dropZone');
+            dropZone.classList.remove('has-file');
+            document.getElementById('dropZoneTitle').textContent = 'Drop files here or click to select';
+            document.getElementById('dropZoneDesc').textContent = 'Supported formats: .xyd, .xy, .txt, .csv';
+            document.getElementById('fileInfo').classList.remove('show');
+            document.getElementById('uploadBtn').disabled = true;
+            document.getElementById('clearBtn').style.display = 'none';
+            
+            document.getElementById('resultTabs').style.display = 'none';
+            resetSteps();
+        }
+
+        function formatFileSize(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(2) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+        }
+
+        async function uploadFile() {
+            if (!file) return;
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            document.getElementById('uploadBtn').disabled = true;
+            document.getElementById('clearBtn').style.display = 'none';
+            document.getElementById('progressContainer').classList.add('show');
+            document.getElementById('progressBar').style.width = '10%';
+            document.getElementById('progressText').textContent = 'Uploading file...';
+
+            try {
+                updateStep('step1', 'completed');
+                
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const contentType = response.headers.get('content-type');
+                if (!contentType || !contentType.includes('application/json')) {
+                    const text = await response.text();
+                    console.error('[DEBUG] uploadFile - Expected JSON but got:', text.substring(0, 200));
+                    throw new Error(`Expected JSON response, got ${contentType}`);
+                }
+
+                const data = await response.json();
+
+                if (data.status === 'completed') {
+                    taskId = data.task_id;
+                    window.currentTaskId = data.task_id;
+                    await fetchResult(taskId);
+                } else if (data.status === 'error') {
+                    throw new Error(data.message);
+                }
+            } catch (error) {
+                document.getElementById('progressText').textContent = 'Error: ' + error.message;
+                document.getElementById('progressBar').style.background = '#dc2626';
+            }
+        }
+
+        async function fetchResult(taskId, keepTab = false) {
+            document.getElementById('progressBar').style.width = '30%';
+            document.getElementById('progressText').textContent = 'Finding peaks...';
+            updateStep('step2', 'active');
+
+            const response = await fetch(`/result/${taskId}`);
+            
+            if (!response.ok) {
+                const errorText = await response.text();
+                console.error('[DEBUG] fetchResult error:', errorText);
+                throw new Error(`HTTP ${response.status}: ${errorText.substring(0, 100)}...`);
+            }
+
+            const contentType = response.headers.get('content-type');
+            if (!contentType || !contentType.includes('application/json')) {
+                const text = await response.text();
+                console.error('[DEBUG] fetchResult - Expected JSON but got:', text.substring(0, 200));
+                throw new Error(`Expected JSON response, got ${contentType}`);
+            }
+
+            const data = await response.json();
+
+            if (data.status === 'processing') {
+                setTimeout(() => fetchResult(taskId, keepTab), 1000);
+                return;
+            }
+
+            if (data.status === 'error' || data.error) {
+                throw new Error(data.message || data.error);
+            }
+
+            currentResult = data;
+            renderResult(data, keepTab);
+        }
+
+        function updateStep(stepId, status) {
+            const step = document.getElementById(stepId);
+            if (!step) return;
+            
+            if (status === 'active') {
+                step.classList.add('active');
+                step.classList.remove('completed');
+            } else if (status === 'completed') {
+                step.classList.add('completed');
+                step.classList.remove('active');
+            }
+        }
+
+        function resetSteps() {
+            document.querySelectorAll('.step').forEach(step => {
+                step.classList.remove('active', 'completed');
+            });
+        }
+
+        function renderResult(result, keepTab = false) {
+            console.log('[DEBUG] renderResult called with:', result);
+            
+            document.getElementById('progressBar').style.width = '100%';
+            document.getElementById('progressText').textContent = 'Processing complete';
+            
+            updateStep('step2', 'completed');
+            updateStep('step3', 'completed');
+            updateStep('step4', 'completed');
+            updateStep('step5', 'completed');
+            updateStep('step6', 'completed');
+
+            document.getElementById('resultTabs').style.display = 'flex';
+            
+            renderStats(result);
+            renderPeaksTable(result.peaks_df);
+            
+            console.log('[DEBUG] Calling renderTopN with:');
+            console.log('[DEBUG] top5:', result.top5);
+            console.log('[DEBUG] global_ranking:', result.global_ranking);
+            console.log('[DEBUG] top5_with_pawley:', result.top5_with_pawley);
+            console.log('[DEBUG] pawley_global_ranking:', result.pawley_global_ranking);
+            
+            renderTopN(result.top5, result.global_ranking, result.top5_with_pawley, result.pawley_global_ranking);
+            renderDownloadGrid(result.filename, result.task_id);
+            
+            renderRawChart(result.raw_data);
+            renderPeakFindingChart(result.peaks_df, result.intermediate);
+            
+            if (!keepTab) {
+                switchTab('spectrum');
+            }
+        }
+
+        function renderStats(result) {
+            document.getElementById('statDataPoints').textContent = result.raw_data_length || '-';
+            document.getElementById('statPeaks').textContent = result.n_peaks || '-';
+            document.getElementById('statTopN').textContent = result.top_n_count || '-';
+            
+            if (result.best_candidate) {
+                document.getElementById('statBestGOF').textContent = result.best_candidate.gof ? 
+                    result.best_candidate.gof.toFixed(4) + '°' : '-';
+            } else {
+                document.getElementById('statBestGOF').textContent = '-';
+            }
+        }
+
+        function renderPeaksTable(peaks) {
+            const tbody = document.getElementById('peaksTable').querySelector('tbody');
+            tbody.innerHTML = '';
+            
+            peaks.forEach((peak, index) => {
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td>${index + 1}</td>
+                    <td>${peak['2theta'] ? peak['2theta'].toFixed(4) : '-'}</td>
+                    <td>${peak['d'] ? peak['d'].toFixed(4) : '-'}</td>
+                    <td>${peak['I'] ? peak['I'].toFixed(2) : '-'}</td>
+                    <td>${peak['FWHM'] ? peak['FWHM'].toFixed(4) : '-'}</td>
+                `;
+                tbody.appendChild(row);
+            });
+        }
+
+        function renderTopN(top5, globalRanking, top5WithPawley, pawleyGlobalRanking) {
+            const topnCards = document.getElementById('topnCards');
+            topnCards.innerHTML = '';
+
+            const egOptions = [];
+            const sgOptionsMap = {};
+
+            top5.forEach(cand => {
+                egOptions.push({
+                    value: cand.rank,
+                    label: `${cand.eg_label} (p=${(cand.probability * 100).toFixed(2)}%)`
+                });
+                
+                sgOptionsMap[cand.rank] = cand.sg_nums.map((sg, i) => ({
+                    value: sg,
+                    label: `${sg} - ${cand.sg_names[i]}`
+                }));
+
+                const card = document.createElement('div');
+                card.className = 'card';
+                
+                const cp = cand.cell_params_initial;
+                const sgList = cand.sg_nums.map((sg, i) => `${sg}(${cand.sg_names[i]})`).join(', ');
+                
+                card.innerHTML = `
+                    <div class="card-header">
+                        <span class="card-title">${cand.eg_label} (#${cand.eg_num})</span>
+                        <span class="card-badge badge-primary">${(cand.probability * 100).toFixed(1)}%</span>
+                    </div>
+                    <div style="margin-bottom: 10px;"><strong>Crystal System:</strong> ${cand.crystal_system}</div>
+                    <div style="margin-bottom: 10px;"><strong>Space Groups:</strong> ${sgList}</div>
+                    <div style="margin-bottom: 10px;"><strong>Initial Cell Parameters:</strong></div>
+                    <div class="peak-info">
+                        <div class="peak-item"><strong>a:</strong> ${cp.a.toFixed(4)} Å</div>
+                        <div class="peak-item"><strong>b:</strong> ${cp.b.toFixed(4)} Å</div>
+                        <div class="peak-item"><strong>c:</strong> ${cp.c.toFixed(4)} Å</div>
+                        <div class="peak-item"><strong>α:</strong> ${cp.alpha.toFixed(1)}°</div>
+                        <div class="peak-item"><strong>β:</strong> ${cp.beta.toFixed(1)}°</div>
+                        <div class="peak-item"><strong>γ:</strong> ${cp.gamma.toFixed(1)}°</div>
+                    </div>
+                `;
+                topnCards.appendChild(card);
+            });
+
+            const egSelect = document.getElementById('hklEgSelect');
+            egSelect.innerHTML = egOptions.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+            
+            window.sgOptionsMap = sgOptionsMap;
+            window.top5Data = top5;
+            window.globalRanking = globalRanking;
+
+            const refinementOptions = globalRanking.map((item, index) => ({
+                value: index,
+                label: `${item.eg_label} SG${item.sg_num}(${item.sg_name}) - GOF=${item.gof.toFixed(4)}`
+            }));
+            
+            const refinementSelect = document.getElementById('refinementSelect');
+            refinementSelect.innerHTML = refinementOptions.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+            
+            window.refinementData = globalRanking;
+
+            window.pawleyData = top5WithPawley;
+            window.pawleyGlobalRanking = pawleyGlobalRanking || [];
+
+            console.log('[DEBUG] renderTopN - pawleyGlobalRanking:', pawleyGlobalRanking);
+            console.log('[DEBUG] renderTopN - globalRanking:', globalRanking);
+            console.log('[DEBUG] renderTopN - top5:', top5);
+
+            const pawleySelect = document.getElementById('pawleySelect');
+            let pawleySource = [];
+            if (pawleyGlobalRanking.length > 0) {
+                pawleySource = pawleyGlobalRanking;
+            } else if (globalRanking.length > 0) {
+                pawleySource = globalRanking;
+            } else {
+                pawleySource = top5.flatMap(cand => 
+                    cand.sg_nums.map((sg_num, i) => ({
+                        rank: cand.rank,
+                        eg_num: cand.eg_num,
+                        eg_label: cand.eg_label,
+                        crystal_system: cand.crystal_system,
+                        sg_num: sg_num,
+                        sg_name: cand.sg_names[i],
+                        gof: null,
+                        refined_params: cand.cell_params_initial
+                    }))
+                );
+            }
+            
+            console.log('[DEBUG] renderTopN - pawleySource:', pawleySource);
+            
+            const pawleyOptions = pawleySource.map((item, i) => ({
+                value: i,
+                label: `Rank ${item.rank} ${item.eg_label} SG${item.sg_num} (${item.sg_name})`
+            }));
+            pawleySelect.innerHTML = pawleyOptions.map(o => `<option value="${o.value}">${o.label}</option>`).join('');
+            console.log('[DEBUG] renderTopN - pawleyOptions:', pawleyOptions);
+
+            renderTopNChart(top5);
+
+            if (egOptions.length === 1) {
+                document.getElementById('hklEgSelect').dispatchEvent(new Event('change'));
+                const sgOpts = sgOptionsMap[egOptions[0].value];
+                if (sgOpts && sgOpts.length === 1) {
+                    setTimeout(() => updateHklDisplay(), 50);
+                }
+            }
+
+            if (refinementOptions.length === 1) {
+                setTimeout(() => updateRefinementDisplay(), 50);
+                setTimeout(() => updatePawleyDisplay(), 100);
+            }
+        }
+
+        function renderTopNChart(top5) {
+            const labels = top5.map(c => c.eg_label);
+            const values = top5.map(c => c.probability * 100);
+            
+            const data = [{
+                type: 'bar',
+                x: labels,
+                y: values,
+                marker: {
+                    color: 'rgba(102, 126, 234, 0.8)'
+                },
+                text: values.map(v => v.toFixed(1) + '%'),
+                textposition: 'auto'
+            }];
+            
+            const layout = {
+                title: 'Top-N EG Probability Distribution',
+                xaxis: { title: 'Extinction Group (EG)' },
+                yaxis: { title: 'Probability (%)', range: [0, 100] },
+                showlegend: false
+            };
+            
+            Plotly.newPlot('chartTopN', data, layout);
+        }
+
+        function renderRawChart(rawData) {
+            const x = rawData.map(r => r['2theta']);
+            const y = rawData.map(r => r['intensity']);
+            
+            const data = [{
+                type: 'scatter',
+                x: x,
+                y: y,
+                mode: 'lines',
+                name: 'XRD Spectrum',
+                line: { color: '#64748b', width: 1 }
+            }];
+            
+            const layout = {
+                title: 'Raw XRD Spectrum',
+                xaxis: { title: '2θ (°)' },
+                yaxis: { title: 'Intensity' },
+                showlegend: true
+            };
+            
+            Plotly.newPlot('chartRaw', data, layout);
+        }
+
+        function renderPeakFindingChart(peaks, intermediate) {
+            const data = [];
+            
+            if (intermediate && intermediate.x && intermediate.y) {
+                data.push({
+                    type: 'scatter',
+                    x: intermediate.x,
+                    y: intermediate.y,
+                    mode: 'lines',
+                    name: 'Raw Spectrum',
+                    line: { color: '#94a3b8', width: 1 },
+                    opacity: 0.8
+                });
+            }
+            
+            if (intermediate && intermediate.x && intermediate.baseline) {
+                data.push({
+                    type: 'scatter',
+                    x: intermediate.x,
+                    y: intermediate.baseline,
+                    mode: 'lines',
+                    name: 'Baseline',
+                    line: { color: '#f9a8d4', width: 1 },
+                    opacity: 0.8
+                });
+            }
+            
+            if (intermediate && intermediate.x && intermediate.y_nokalpha2) {
+                data.push({
+                    type: 'scatter',
+                    x: intermediate.x,
+                    y: intermediate.y_nokalpha2,
+                    mode: 'lines',
+                    name: 'Fitted Spectrum',
+                    line: { color: '#3b82f6', width: 1 },
+                    opacity: 0.8
+                });
+            }
+            
+            const peakX = peaks.map(p => p['2theta']);
+            let maxY = 100;
+            if (intermediate && intermediate.y) {
+                maxY = Math.max(...intermediate.y) * 1.1;
+            }
+            
+            peakX.forEach(x => {
+                data.push({
+                    type: 'scatter',
+                    x: [x, x],
+                    y: [0, maxY],
+                    mode: 'lines',
+                    name: 'Peak Position',
+                    line: { color: '#ef4444', width: 1 },
+                    opacity: 0.6,
+                    showlegend: false
+                });
+            });
+            
+            data.push({
+                type: 'scatter',
+                x: peakX,
+                y: peaks.map(p => p['I']),
+                mode: 'markers',
+                name: 'Detected Peaks',
+                marker: { color: '#dc2626', size: 6, symbol: 'circle' }
+            });
+            
+            const layout = {
+                title: 'Peak Finding Results',
+                xaxis: { title: '2θ (°)' },
+                yaxis: { title: 'Intensity' },
+                showlegend: true,
+                legend: { position: 'top' }
+            };
+            
+            Plotly.newPlot('chartPeaks', data, layout);
+        }
+
+        function updateHklDisplay() {
+            const egRank = parseInt(document.getElementById('hklEgSelect').value);
+            const sgNum = parseInt(document.getElementById('hklSgSelect').value);
+            
+            if (!egRank || !sgNum) return;
+            
+            const cand = window.top5Data.find(c => c.rank === egRank);
+            if (!cand) return;
+            
+            const sgIndex = cand.sg_nums.indexOf(sgNum);
+            if (sgIndex === -1) return;
+            
+            const hklData = cand.hkl_assignment?.[sgIndex];
+            if (!hklData || !hklData.hkl_df) return;
+            
+            renderHklTable(hklData.hkl_df);
+            renderHklChart(hklData.hkl_df, cand.cell_params_initial);
+        }
+
+        function renderHklTable(hkl_df) {
+            const tbody = document.getElementById('hklTable').querySelector('tbody');
+            tbody.innerHTML = '';
+            
+            const totalPeaks = hkl_df.length;
+            const assignedPeaks = hkl_df.filter(row => row.matched).length;
+            
+            const badge = document.getElementById('hklAssignmentBadge');
+            if (badge) {
+                badge.textContent = `${assignedPeaks}/${totalPeaks} peaks assigned`;
+            }
+            
+            hkl_df.forEach((row, index) => {
+                const matchedClass = row.matched ? 'matched' : 'unmatched';
+                const rowEl = document.createElement('tr');
+                rowEl.className = matchedClass;
+                
+                rowEl.innerHTML = `
+                    <td>${index + 1}</td>
+                    <td>${row['2theta']?.toFixed(4) || '-'}</td>
+                    <td>${row.theoretical_2theta?.toFixed(4) || '-'}</td>
+                    <td>${row.delta_2theta?.toFixed(4) || '-'}</td>
+                    <td>${row.assigned_hkl_str || '-'}</td>
+                    <td>${row.matched ? '✓' : '✗'}</td>
+                `;
+                tbody.appendChild(rowEl);
+            });
+        }
+
+        function renderHklChart(hkl_df, cellParams) {
+            const expData = hkl_df.filter(r => r['2theta']);
+            const matchedData = hkl_df.filter(r => r.matched);
+            
+            const data = [
+                {
+                    type: 'scatter',
+                    x: expData.map(r => r['2theta']),
+                    y: expData.map(r => r['I']),
+                    mode: 'markers',
+                    name: 'Experimental Peaks',
+                    marker: { color: '#ef4444', size: 8 }
+                },
+                {
+                    type: 'scatter',
+                    x: matchedData.map(r => r.theoretical_2theta),
+                    y: matchedData.map(r => r['I']),
+                    mode: 'markers',
+                    name: 'Matched Theoretical Peaks',
+                    marker: { color: '#22c55e', size: 8, symbol: 'x' }
+                }
+            ];
+            
+            const layout = {
+                title: 'HKL Assignment Results',
+                xaxis: { title: '2θ (°)' },
+                yaxis: { title: 'Intensity (%)' },
+                showlegend: true
+            };
+            
+            Plotly.newPlot('chartHkl', data, layout);
+        }
+
+        function updateRefinementDisplay() {
+            const index = parseInt(document.getElementById('refinementSelect').value);
+            if (isNaN(index)) return;
+            
+            const item = window.refinementData[index];
+            if (!item) return;
+            
+            const refinedParams = item.refined_params;
+            const initialParams = item.initial_params;
+            
+            const html = `
+                <div class="card">
+                    <div class="card-header">
+                        <span class="card-title">${item.eg_label} SG${item.sg_num} (${item.sg_name})</span>
+                        <span class="card-badge ${item.converged ? 'badge-success' : 'badge-warning'}">${item.converged ? 'Converged' : 'Not Converged'}</span>
+                    </div>
+                    <div style="margin-bottom: 20px;">
+                        <h4 style="margin-bottom: 10px;">Refinement Summary</h4>
+                        <div class="grid">
+                            <div class="stat-box">
+                                <div class="stat-value">${item.gof?.toFixed(4) || '-'}</div>
+                                <div class="stat-label">GOF (°)</div>
+                            </div>
+                            <div class="stat-box">
+                                <div class="stat-value">${item.r_factor?.toFixed(4) || '-'}</div>
+                                <div class="stat-label">R-factor</div>
+                            </div>
+                            <div class="stat-box">
+                                <div class="stat-value">${item.zero_shift?.toFixed(4) || '-'}</div>
+                                <div class="stat-label">Zero Shift (°)</div>
+                            </div>
+                            <div class="stat-box">
+                                <div class="stat-value">${item.n_peaks_used || '-'}</div>
+                                <div class="stat-label">Peaks Used</div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div style="margin-bottom: 20px;">
+                        <h4 style="margin-bottom: 10px;">Cell Parameters Comparison</h4>
+                        <div class="table-container">
+                            <table class="data-table">
+                                <thead>
+                                    <tr><th>Parameter</th><th>Initial</th><th>Refined</th><th>Change</th></tr>
+                                </thead>
+                                <tbody>
+                                    <tr><td>a (Å)</td><td>${initialParams?.a?.toFixed(4) || '-'}</td><td>${refinedParams?.a?.toFixed(4) || '-'}</td><td>${((refinedParams?.a || 0) - (initialParams?.a || 0)).toFixed(4)}</td></tr>
+                                    <tr><td>b (Å)</td><td>${initialParams?.b?.toFixed(4) || '-'}</td><td>${refinedParams?.b?.toFixed(4) || '-'}</td><td>${((refinedParams?.b || 0) - (initialParams?.b || 0)).toFixed(4)}</td></tr>
+                                    <tr><td>c (Å)</td><td>${initialParams?.c?.toFixed(4) || '-'}</td><td>${refinedParams?.c?.toFixed(4) || '-'}</td><td>${((refinedParams?.c || 0) - (initialParams?.c || 0)).toFixed(4)}</td></tr>
+                                    <tr><td>α (°)</td><td>${initialParams?.alpha?.toFixed(1) || '-'}</td><td>${refinedParams?.alpha?.toFixed(1) || '-'}</td><td>${((refinedParams?.alpha || 0) - (initialParams?.alpha || 0)).toFixed(1)}</td></tr>
+                                    <tr><td>β (°)</td><td>${initialParams?.beta?.toFixed(1) || '-'}</td><td>${refinedParams?.beta?.toFixed(1) || '-'}</td><td>${((refinedParams?.beta || 0) - (initialParams?.beta || 0)).toFixed(1)}</td></tr>
+                                    <tr><td>γ (°)</td><td>${initialParams?.gamma?.toFixed(1) || '-'}</td><td>${refinedParams?.gamma?.toFixed(1) || '-'}</td><td>${((refinedParams?.gamma || 0) - (initialParams?.gamma || 0)).toFixed(1)}</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            `;
+            
+            document.getElementById('refinementResult').innerHTML = html;
+        }
+
+        async function runPawleyRefinement() {
+            if (!window.currentTaskId) {
+                alert('Please run inference first!');
+                return;
+            }
+
+            const btn = document.getElementById('btnRunPawley');
+            const status = document.getElementById('pawleyStatus');
+
+            btn.disabled = true;
+            btn.textContent = 'Running...';
+            status.textContent = 'Running Pawley refinement, please wait...';
+
+            try {
+                console.log('[DEBUG] Calling Pawley endpoint with task_id:', window.currentTaskId);
+                const response = await fetch(`/pawley/${window.currentTaskId}`, {
+                    method: 'POST',
+                });
+                
+                console.log('[DEBUG] Pawley response status:', response.status);
+                console.log('[DEBUG] Pawley response headers:', response.headers.get('content-type'));
+
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    console.error('[DEBUG] Pawley error response:', errorText);
+                    throw new Error(`HTTP ${response.status}: ${errorText}`);
+                }
+
+                const contentType = response.headers.get('content-type');
+                if (!contentType || !contentType.includes('application/json')) {
+                    const text = await response.text();
+                    console.error('[DEBUG] Pawley - Expected JSON but got:', text.substring(0, 200));
+                    throw new Error(`Expected JSON response, got ${contentType}`);
+                }
+
+                const result = await response.json();
+                console.log('[DEBUG] Pawley result:', result);
+
+                if (result.status === 'completed') {
+                    status.textContent = 'Pawley refinement completed!';
+                    status.style.color = '#22c55e';
+
+                    await fetchResult(window.currentTaskId, true);
+
+                    switchTab('pawley');
+                    
+                    if (window.pawleyData && window.pawleyData.length > 0) {
+                        updatePawleyDisplay();
+                    }
+                } else {
+                    status.textContent = `Error: ${result.error}`;
+                    status.style.color = '#ef4444';
+                }
+            } catch (error) {
+                console.error('[DEBUG] Pawley catch error:', error);
+                status.textContent = `Error: ${error.message}`;
+                status.style.color = '#ef4444';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Run Pawley Refinement';
+            }
+        }
+
+        function updatePawleyDisplay() {
+            const index = parseInt(document.getElementById('pawleySelect').value);
+            if (isNaN(index)) return;
+
+            let pawleyRanking = [];
+            if (window.pawleyGlobalRanking && window.pawleyGlobalRanking.length > 0) {
+                pawleyRanking = window.pawleyGlobalRanking;
+            } else if (window.refinementData && window.refinementData.length > 0) {
+                pawleyRanking = window.refinementData;
+            } else if (window.globalRanking && window.globalRanking.length > 0) {
+                pawleyRanking = window.globalRanking;
+            }
+            
+            if (index >= pawleyRanking.length) return;
+            
+            const item = pawleyRanking[index];
+            if (!item) return;
+
+            const pawleyRwp = item.pawley_rwp;
+            const pawleyGoff = item.pawley_goff;
+            const pawleyChi2 = item.pawley_chi2;
+            const pawleyParams = item.refined_params;
+            const pawleyZeroShift = item.zero_shift;
+            const pawleyConverged = item.pawley_converged;
+
+            document.getElementById('statPawleyRwp').textContent = pawleyRwp ? pawleyRwp.toFixed(4) : '-';
+            document.getElementById('statPawleyGoff').textContent = pawleyGoff ? pawleyGoff.toFixed(4) : '-';
+            document.getElementById('statPawleyChi2').textContent = pawleyChi2 ? pawleyChi2.toFixed(2) : '-';
+            document.getElementById('statPawleyZeroShift').textContent = pawleyZeroShift ? pawleyZeroShift.toFixed(4) + '°' : '-';
+            document.getElementById('statPawleyConverged').textContent = pawleyConverged !== undefined ? pawleyConverged ? 'Yes' : 'No' : '-';
+
+            let pawleyDetail = null;
+            if (window.pawleyData && window.pawleyData.length > 0) {
+                for (const cand of window.pawleyData) {
+                    if (cand.rank === item.rank) {
+                        for (const p of cand.pawley) {
+                            if (p.sg_num === item.sg_num) {
+                                pawleyDetail = p;
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (pawleyDetail) {
+                document.getElementById('statPawleyPeaks').textContent = pawleyDetail.n_peaks || '-';
+
+                if (pawleyDetail.x_fit && pawleyDetail.y_exp && pawleyDetail.fitted_spectrum) {
+                    const data = [
+                        {
+                            type: 'scatter',
+                            x: pawleyDetail.x_fit,
+                            y: pawleyDetail.y_exp,
+                            mode: 'lines',
+                            name: 'Experimental',
+                            line: { color: '#3b82f6', width: 1 }
+                        },
+                        {
+                            type: 'scatter',
+                            x: pawleyDetail.x_fit,
+                            y: pawleyDetail.fitted_spectrum,
+                            mode: 'lines',
+                            name: 'Pawley Fit',
+                            line: { color: '#ef4444', width: 1.5 }
+                        }
+                    ];
+
+                    const layout = {
+                        title: `Pawley Fit: ${item.eg_label} SG${item.sg_num} (${item.sg_name})`,
+                        xaxis: { title: '2θ (°)' },
+                        yaxis: { title: 'Intensity' },
+                        showlegend: true
+                    };
+
+                    Plotly.newPlot('chartPawleyFit', data, layout);
+                }
+
+                if (pawleyDetail.x_fit && pawleyDetail.y_exp && pawleyDetail.fitted_spectrum) {
+                    const residual = pawleyDetail.y_exp.map((y, i) => y - pawleyDetail.fitted_spectrum[i]);
+
+                    const data = [{
+                        type: 'scatter',
+                        x: pawleyDetail.x_fit,
+                        y: residual,
+                        mode: 'lines',
+                        name: 'Residual',
+                        line: { color: '#22c55e', width: 1 }
+                    }];
+
+                    const layout = {
+                        title: 'Pawley Residuals',
+                        xaxis: { title: '2θ (°)' },
+                        yaxis: { title: 'Residual' },
+                        showlegend: false
+                    };
+
+                    Plotly.newPlot('chartPawleyResidual', data, layout);
+                }
+
+                if (pawleyDetail.refined_positions && pawleyDetail.peak_intensities) {
+                    const data = [{
+                        type: 'bar',
+                        x: pawleyDetail.refined_positions,
+                        y: pawleyDetail.peak_intensities,
+                        marker: { color: 'rgba(168, 85, 247, 0.8)' }
+                    }];
+
+                    const layout = {
+                        title: 'Pawley Peak Intensities',
+                        xaxis: { title: '2θ (°)' },
+                        yaxis: { title: 'Intensity' },
+                        showlegend: false
+                    };
+
+                    Plotly.newPlot('chartPawleyIntensities', data, layout);
+                }
+
+                const tbody = document.getElementById('pawleyParamsTable').querySelector('tbody');
+                tbody.innerHTML = '';
+                const initialParams = item.initial_params;
+                for (const key of ['a', 'b', 'c', 'alpha', 'beta', 'gamma']) {
+                    const initial = initialParams ? initialParams[key] : null;
+                    const refined = pawleyParams ? pawleyParams[key] : null;
+                    const row = document.createElement('tr');
+                    row.innerHTML = `<td>${key}</td><td>${initial ? initial.toFixed(4) : '-'}</td><td>${refined ? refined.toFixed(4) : '-'}</td>`;
+                    tbody.appendChild(row);
+                }
+            } else {
+                document.getElementById('statPawleyPeaks').textContent = '-';
+                Plotly.purge('chartPawleyFit');
+                Plotly.purge('chartPawleyResidual');
+                Plotly.purge('chartPawleyIntensities');
+                document.getElementById('pawleyParamsTable').querySelector('tbody').innerHTML = '<tr><td colspan="3">No Pawley data available</td></tr>';
+            }
+        }
+
+        function renderDownloadGrid(filename, taskId) {
+            const grid = document.getElementById('downloadGrid');
+            grid.innerHTML = `
+                <a href="/download/${taskId}/peaks" class="download-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    Experimental Peaks
+                </a>
+                <a href="/download/${taskId}/theoretical" class="download-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    Theoretical Peaks (All ranks)
+                </a>
+                <a href="/download/${taskId}/hkl" class="download-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    HKL Assignment (All ranks)
+                </a>
+                <a href="/download/${taskId}/refined" class="download-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    Refined Results (All ranks)
+                </a>
+                <a href="/download/${taskId}/pawley" class="download-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    Pawley Refinement
+                </a>
+                <a href="/download/${taskId}/shelx" class="download-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    SHELX HKL Files
+                </a>
+                <a href="/download/${taskId}/xyd" class="download-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    Original XYD File
+                </a>
+                <a href="/download/${taskId}/all" class="download-btn btn-primary">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    Download All Results
+                </a>
+            `;
+        }
+
+        function switchTab(tabName) {
+            document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
+            
+            const btn = document.getElementById('tabBtn-' + tabName);
+            if (btn) {
+                btn.classList.add('active');
+            }
+            document.getElementById('tab-' + tabName).classList.add('active');
+        }
+
+        document.getElementById('hklEgSelect').addEventListener('change', function() {
+            const egRank = parseInt(this.value);
+            const sgSelect = document.getElementById('hklSgSelect');
+            
+            if (egRank && window.sgOptionsMap[egRank]) {
+                sgSelect.innerHTML = window.sgOptionsMap[egRank].map(o => 
+                    `<option value="${o.value}">${o.label}</option>`
+                ).join('');
+            } else {
+                sgSelect.innerHTML = '<option value="">Select EG first</option>';
+            }
+            
+            document.getElementById('hklTable').querySelector('tbody').innerHTML = '';
+            Plotly.newPlot('chartHkl', [], {});
+        });
+
+        document.getElementById('dropZone').addEventListener('dragover', function(e) {
+            e.preventDefault();
+            this.classList.add('dragover');
+        });
+
+        document.getElementById('dropZone').addEventListener('dragleave', function(e) {
+            e.preventDefault();
+            this.classList.remove('dragover');
+        });
+
+        document.getElementById('dropZone').addEventListener('drop', function(e) {
+            e.preventDefault();
+            this.classList.remove('dragover');
+            
+            const droppedFile = e.dataTransfer.files[0];
+            if (droppedFile) {
+                file = droppedFile;
+                document.getElementById('fileInput').files = e.dataTransfer.files;
+                handleFileSelect({ target: { files: [droppedFile] } });
+            }
+        });
+    </script>
+</body>
+</html>
